@@ -1,0 +1,80 @@
+﻿using System.Reflection;
+using DbUp;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using PersonalAccount.Api.Extensions;
+using PersonalAccount.Common.Models;
+using PersonalAccount.Data.Extensions;
+using Serilog;
+
+
+// Настройки и построитель Web приложения
+var builder = WebApplication.CreateBuilder();
+var configuration = new ConfigurationBuilder()
+                    .AddJsonFile("appsettings.json")
+                    .Build();
+
+var options = configuration.GetSection(nameof(ApiOptions)).Get<ApiOptions>()
+                        ?? throw new InvalidOperationException($"Невозможно загрузить настройки из секции {nameof(ApiOptions)}!");
+
+Log.Logger = new LoggerConfiguration()
+
+                .MinimumLevel.Information()
+                .WriteTo.File(
+                    path: "PersonalAccount.Api.log",
+                    retainedFileCountLimit: 30)
+                .CreateLogger();
+Log.Information("Запуск PersonalAccount.Api");
+
+
+var host = Host.CreateDefaultBuilder()
+                .ConfigureServices { (context, services) =>
+                [
+
+                    FromServices.RegistryPersonalAccountConsole( configuration );
+                ]};
+
+await host.StartAsync();
+
+
+
+
+// Миграции
+var upgrader =  DeployChanges.To
+            .PostgresqlDatabase(  options.ConnectionString )
+            .WithScriptsEmbeddedInAssembly(Assembly.GetAssembly(typeof(PersonalAccount.Data.PersonalAccountDataMarker)))
+            .LogToConsole()
+            .Build();
+
+var result = upgrader.PerformUpgrade();
+if (!result.Successful)
+{
+    Log.Error(result.Error, "Ошибка при миграции данных");
+    Console.ForegroundColor = ConsoleColor.Red;
+    Console.WriteLine(result.Error);
+    Console.ResetColor();
+}
+
+
+// Подключение сервисов
+builder.Services
+        .RegistryPersonalAccountData( configuration )
+        .RegistryPersonalAccountApi (configuration );
+
+// Настройки Web
+builder.Services.AddControllers();
+builder.WebHost.UseUrls("http://0.0.0.0:8000");
+
+// Web приложение
+var application = builder.Build();
+application.UseDeveloperExceptionPage();
+application.UseRouting();
+application.MapControllers();
+
+// Запуск
+Log.Information("Приложение PersonalAccount");
+application.Run();
